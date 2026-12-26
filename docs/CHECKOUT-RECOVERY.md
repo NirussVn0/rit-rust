@@ -1,0 +1,9 @@
+# Local checkout transaction (design gate; not implemented)
+
+The read-only switch preview reports exact observed local refs, changed paths and blockers. It is not authorization and must not be used as a cached transaction plan. Conservative refusal is expected when state is dirty, ambiguous, unsupported or exceeds limits.
+
+A future writable switch needs a single-writer boundary and durable transaction identity covering the complete input identity (HEAD, both tips, exact index, typed destination paths, expected prior bytes/modes). Refuse missing, unsupported or externally changed input. Never traverse symlinks or rely on an earlier stat to authorize a write. A lock respected only by RIT is not sufficient against arbitrary Git or editor writers.
+
+For the initially supported regular-file-only case, stage verified new blobs and recoverable old state on the same filesystem with no-replace semantics. Journal a bounded manifest and sync it before publication, including exact preconditions and recovery state for every path. Recovery must detect whether an individual destination is still at its old state, exactly at the journal's new state, or unknown; unknown must stop without overwriting human edits. An atomic rename for one file does not make a multi-file update atomic. HEAD and index publication cannot imply that worktree changes completed unless recovery evidence proves it.
+
+Acceptance before enabling writes: kill/restart after every durable journal/file/index/HEAD boundary; compare clean outcomes with stock Git; concurrent edit, stale target/index, untracked and ignored collisions, directory/file transition, symlink ancestor, case alias and I/O failure; preserve human bytes on retry and refuse unknown state. Test on disposable copies. Physical power loss and hostile filesystem writers require separate evidence. Current release changes no worktree, index, HEAD or refs during switch preview.

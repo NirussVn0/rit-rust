@@ -1,0 +1,14 @@
+[workspace]
+[package]
+name = "rit-ssh-pin-fixture"
+version = "0.1.0"
+edition = "2021"
+publish = false
+[dependencies]
+russh = { version = "=0.63.2", default-features = false, features = ["ring"] }
+tokio = { version = "1", features = ["macros","rt-multi-thread","net","time"] }
+rand = "0.10"
+rit-control = { path = "../../crates/rit-control" }
+rit-host = { path = "../../crates/rit-host" }
+tempfile = "3"
+rit-core = { path = "../../crates/rit-core" }

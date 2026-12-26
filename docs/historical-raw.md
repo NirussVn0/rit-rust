@@ -1,0 +1,4 @@
+# Piping an exact historical file
+Run `rit show-file --raw <full-commit-id> <repo-relative-path> | wc -c` to count original bytes, including NUL or CRLF. The CLI emits no header, newline or normalization. Without the flag you still get a terminal-safe preview. The raw command refuses terminal stdout before emitting bytes. Its consumer is responsible for safe handling; do not pipe untrusted bytes back to a terminal.
+
+Only a regular file at the specified commit is eligible, subject to normal repository admission, verified object reads, path/depth restrictions and the existing 64 MiB cumulative history-read budget (not a process-memory guarantee). Directories, symbolic links and gitlinks are not dereferenced. The command does not create files or check anything out. Shell redirection can independently truncate a destination even when the command fails.
