@@ -87,6 +87,12 @@ fn ui_processing_benchmark() {
             );
             std::hint::black_box(&state.selected);
         });
+        sample("mark+draw", n, || {
+            state.nav(KeyCode::Char(' '), 20);
+            output.clear();
+            draw(&mut state, &mut output, 100, 30, true).unwrap();
+            std::hint::black_box(&output);
+        });
         let mut query = false;
         sample("filter+draw", n, || {
             query = !query;

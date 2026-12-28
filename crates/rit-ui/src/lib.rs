@@ -166,7 +166,8 @@ struct Entry {
 struct Projection {
     query: String,
     folded: BTreeSet<String>,
-    marked: BTreeSet<usize>,
+    // Marks affect membership only in marked-only mode, never normal labels.
+    marked: Option<BTreeSet<usize>>,
     entries: Rc<Vec<Entry>>,
 }
 
@@ -176,6 +177,7 @@ struct State {
     color: bool,
     folded: BTreeSet<String>,
     marked: BTreeSet<usize>,
+    marked_only: bool,
     query: String,
     search: bool,
     selected: Option<Id>,
@@ -201,6 +203,7 @@ impl State {
             color: color_enabled(),
             folded: BTreeSet::new(),
             marked: BTreeSet::new(),
+            marked_only: false,
             query: String::new(),
             search: false,
             selected: None,
@@ -225,7 +228,7 @@ impl State {
         if let Some(cache) = self.projection.borrow().as_ref() {
             if cache.query == self.query
                 && cache.folded == self.folded
-                && cache.marked == self.marked
+                && cache.marked.as_ref() == self.marked_only.then_some(&self.marked)
             {
                 return Rc::clone(&cache.entries);
             }
@@ -233,7 +236,7 @@ impl State {
         let query = self.query.to_lowercase().chars().collect::<Vec<_>>();
         let mut root = Node::default();
         for (i, row) in self.view.rows.iter().enumerate() {
-            if fuzzy(&query, &row.path) {
+            if (!self.marked_only || self.marked.contains(&i)) && fuzzy(&query, &row.path) {
                 root.insert(&row.path.split('/').collect::<Vec<_>>(), i);
             }
         }
@@ -243,7 +246,7 @@ impl State {
         *self.projection.borrow_mut() = Some(Projection {
             query: self.query.clone(),
             folded: self.folded.clone(),
-            marked: self.marked.clone(),
+            marked: self.marked_only.then(|| self.marked.clone()),
             entries: Rc::clone(&entries),
         });
         entries
@@ -262,12 +265,7 @@ impl State {
             out.push(Entry {
                 id: Id::Leaf(i),
                 label: format!(
-                    "{} {} {}",
-                    if self.marked.contains(&i) {
-                        "[x]"
-                    } else {
-                        "[ ]"
-                    },
+                    "{} {}",
                     clean(&row.badge),
                     clean(row.path.rsplit('/').next().unwrap_or(&row.path))
                 ),
@@ -283,7 +281,7 @@ impl State {
             };
             if !child.children.is_empty() {
                 let id = Id::Folder(path.clone());
-                let folded = self.query.is_empty() && self.folded.contains(&path);
+                let folded = self.folds_active() && self.folded.contains(&path);
                 out.push(Entry {
                     id: id.clone(),
                     label: format!(
@@ -301,6 +299,36 @@ impl State {
             } else {
                 self.walk(child, &path, depth + 1, parent.clone(), out);
             }
+        }
+    }
+
+    fn folds_active(&self) -> bool {
+        self.query.is_empty() && !self.marked_only
+    }
+
+    fn next_mark(&mut self, backwards: bool) {
+        let entries = self.entries();
+        let current = entries
+            .iter()
+            .position(|entry| Some(&entry.id) == self.selected.as_ref());
+        let marked = |entry: &Entry| matches!(entry.id, Id::Leaf(i) if self.marked.contains(&i));
+        let next = if backwards {
+            entries[..current.unwrap_or(entries.len())]
+                .iter()
+                .rposition(marked)
+                .or_else(|| entries.iter().rposition(marked))
+        } else {
+            let next_index = current.map_or(0, |i| i + 1);
+            entries[next_index..]
+                .iter()
+                .position(marked)
+                .map(|i| i + next_index)
+                .or_else(|| entries.iter().position(marked))
+        };
+        if let Some(next) = next {
+            self.move_to(next, &entries);
+        } else if self.feedback.is_none() {
+            self.feedback = Some("No visible marks. Try m or clear the filter.".into());
         }
     }
 
@@ -344,7 +372,7 @@ impl State {
             KeyCode::End => self.move_to(entries.len().saturating_sub(1), &entries),
             KeyCode::Char('h') | KeyCode::Left => {
                 if let Some(Id::Folder(p)) = self.selected.as_ref() {
-                    if self.query.is_empty() && self.folded.insert(p.clone()) {
+                    if self.folds_active() && self.folded.insert(p.clone()) {
                         return;
                     }
                 }
@@ -357,7 +385,7 @@ impl State {
             }
             KeyCode::Char('l') | KeyCode::Right | KeyCode::Enter => {
                 if let Some(Id::Folder(p)) = self.selected.as_ref() {
-                    if !self.folded.remove(p) {
+                    if !self.folds_active() || !self.folded.remove(p) {
                         self.move_to(pos + 1, &entries);
                     }
                 }
@@ -388,6 +416,7 @@ impl State {
             .map(|row| row.path.clone())
             .collect::<BTreeSet<_>>();
         self.view = view;
+        self.preview_cache = None;
         self.projection.get_mut().take();
         if let Some(path) = selected_path {
             self.selected = self
@@ -547,6 +576,7 @@ impl State {
                 .get(*i)
                 .is_some_and(|r| !confirmed.contains(&r.path))
         });
+        self.reconcile();
     }
 
     fn apply_action(&mut self, request: ActionRequest, batch: bool, action: &mut RepoAction<'_>) {
@@ -734,6 +764,24 @@ impl State {
                 ));
             }
         }
+    }
+
+    fn prepare_preview(&mut self, w: u16, h: u16, preview: Option<&mut PreviewAction<'_>>) {
+        if tree_fits(w, h)
+            && (w >= WIDE_COLUMNS || self.detail_only)
+            && !self.help
+            && !self.mutation_disabled
+            && self.batch.is_none()
+            && self.hunks.is_none()
+        {
+            if let Some(handler) = preview {
+                self.load_preview(handler);
+                return;
+            }
+        }
+        // Hidden panes may have moved or the underlying file may have changed.
+        // Loading it again only on the first visible frame keeps it fresh.
+        self.preview_cache = None;
     }
 
     fn load_preview(&mut self, preview: &mut PreviewAction<'_>) {
@@ -930,13 +978,19 @@ fn draw_batch(
     Ok(())
 }
 
+const WIDE_COLUMNS: u16 = 72;
+
+fn tree_fits(w: u16, h: u16) -> bool {
+    w >= 16 && h >= 5
+}
+
 fn draw(state: &mut State, stdout: &mut impl Write, w: u16, h: u16, actions: bool) -> Result<()> {
     let (width, height) = (w as usize, h as usize);
     queue!(stdout, Clear(ClearType::All))?;
     if let Some(pane) = state.hunks.as_mut() {
         return hunks::draw_hunks(pane, stdout, width, height, state.color);
     }
-    if height < 5 || width < 16 || (state.batch.is_some() && width < 28) {
+    if !tree_fits(w, h) || (state.batch.is_some() && width < 28) {
         let instruction = if state.batch.is_some() {
             "Resize / Esc cancel"
         } else {
@@ -959,7 +1013,7 @@ fn draw(state: &mut State, stdout: &mut impl Write, w: u16, h: u16, actions: boo
     if selected >= state.start + visible {
         state.start = selected + 1 - visible;
     }
-    let wide = width >= 72;
+    let wide = w >= WIDE_COLUMNS;
     let tree_width = if wide { width * 47 / 100 } else { width };
     queue!(
         stdout,
@@ -968,12 +1022,17 @@ fn draw(state: &mut State, stdout: &mut impl Write, w: u16, h: u16, actions: boo
         Print(crop(&clean(&state.view.title), width)),
         SetAttribute(Attribute::Reset)
     )?;
-    let section = if !wide && state.help {
-        "HELP"
-    } else if !wide && state.detail_only {
-        "DETAIL"
-    } else {
-        "TREE"
+    let section = match (
+        !wide && state.help,
+        !wide && state.detail_only,
+        state.marked_only,
+    ) {
+        (true, _, true) => "HELP MARKED",
+        (true, _, false) => "HELP",
+        (_, true, true) => "DETAIL MARKED",
+        (_, true, false) => "DETAIL",
+        (_, _, true) => "MARKED",
+        _ => "TREE",
     };
     let summary = format!(
         "{section} {} rows • {} marked • /{}",
@@ -997,8 +1056,13 @@ fn draw(state: &mut State, stdout: &mut impl Write, w: u16, h: u16, actions: boo
     for (line, entry) in entries.iter().skip(state.start).take(visible).enumerate() {
         let active = Some(&entry.id) == state.selected.as_ref();
         let prefix = if active { ">" } else { " " };
+        let mark = match entry.id {
+            Id::Leaf(i) if state.marked.contains(&i) => "[x] ",
+            Id::Leaf(_) => "[ ] ",
+            Id::Folder(_) => "",
+        };
         let text = format!(
-            "{prefix}{}{}",
+            "{prefix}{}{mark}{}",
             " ".repeat(entry.depth.saturating_mul(2).min(tree_width)),
             entry.label
         );
@@ -1036,7 +1100,14 @@ fn draw(state: &mut State, stdout: &mut impl Write, w: u16, h: u16, actions: boo
         queue!(
             stdout,
             MoveTo(0, 2),
-            Print(crop("No matching rows", tree_width))
+            Print(crop(
+                if state.marked_only {
+                    "No marked files match"
+                } else {
+                    "No matching rows"
+                },
+                tree_width
+            ))
         )?;
     }
     if wide || state.help || state.detail_only {
@@ -1053,6 +1124,7 @@ fn draw(state: &mut State, stdout: &mut impl Write, w: u16, h: u16, actions: boo
                 "h/l: collapse/expand".into(),
                 "/: fuzzy search; Enter: keep; Esc: clear".into(),
                 "Space: mark file (selection only)".into(),
+                "m: marked only; n/N: next/prev mark".into(),
                 "J/K: scroll detail".into(),
                 "d toggle detail on narrow screen; ? help; q quit".into(),
             ];
@@ -1099,25 +1171,25 @@ fn draw(state: &mut State, stdout: &mut impl Write, w: u16, h: u16, actions: boo
     } else if state.search {
         "SEARCH: type • Enter apply • Esc clear"
     } else if actions && state.hunk_actions && width < 46 {
-        "q ? v:diff s:stage u:unstage S:batch"
+        "q ? m:marks v:diff s u S:batch"
     } else if actions && state.hunk_actions {
-        "v diff • s stage • u unstage • S marked stage • / find • ? help • q quit"
+        "v diff • s stage • u unstage • S batch • m marks • / find • ? help • q quit"
     } else if actions && state.repo_actions && width < 46 {
-        "q ? d / s:stage u:unstage S:batch"
+        "q ? m:marks d / s u S:batch"
     } else if actions && state.repo_actions {
-        "s stage • u unstage • S marked stage • / find • space mark • ? help • q quit"
+        "s stage • u unstage • S batch • m marks • / find • space mark • ? help • q quit"
     } else if actions && width < 46 {
-        "q quit ? help d detail /find s"
+        "q quit ? help m:marks d / s:stage"
     } else if width < 46 {
-        "q quit ? help d detail /find"
+        "q quit ? help m:marks d /:find"
     } else if actions && !wide {
-        "s:stage j/k:move d:detail /:find ?:help q:quit"
+        "s:stage m:marks d:detail /:find ?:help q:quit"
     } else if !wide {
-        "READ ONLY j/k:move d:detail /:find ?:help q:quit"
+        "READ ONLY m:marks d:detail /:find ?:help q:quit"
     } else if actions {
-        "s stage selected • j/k move • h/l tree • / search • space mark • d detail • ? help • q quit"
+        "s stage selected • j/k move • h/l tree • / search • m marks • ? help • q quit"
     } else {
-        "READ ONLY • j/k move • h/l tree • / search • space mark • d detail • ? help • q quit"
+        "READ ONLY • j/k move • h/l tree • / search • m marks • ? help • q quit"
     };
     if let Some(feedback) = &state.feedback {
         queue!(stdout, MoveTo(0, h - 2), Print(crop(feedback, width)))?;
@@ -1250,11 +1322,7 @@ fn run_inner(
     state.line_actions = state.hunk_actions && stage_lines.is_some();
     loop {
         let (w, h) = terminal::size()?;
-        if !state.mutation_disabled && state.batch.is_none() && state.hunks.is_none() {
-            if let Some(handler) = preview.as_deref_mut() {
-                state.load_preview(handler);
-            }
-        }
+        state.prepare_preview(w, h, preview.as_deref_mut());
         let enabled = !state.mutation_disabled && (action.is_some() || repo_action.is_some());
         draw(&mut state, &mut stdout, w, h, enabled)?;
         let key = match event::read()? {
@@ -1277,6 +1345,25 @@ fn run_inner(
         }
         if key.modifiers.contains(KeyModifiers::CONTROL) && key.code == KeyCode::Char('c') {
             break;
+        }
+        // The queue can deliver a key ahead of a resize event. A selection
+        // action needs both the last rendered frame and the current terminal
+        // to be large enough; a newly enlarged window needs one fresh redraw.
+        let (w, h) = if matches!(
+            key.code,
+            KeyCode::Char('s' | 'u' | 'S' | ' ' | 'v') | KeyCode::Enter
+        ) {
+            let (current_w, current_h) = terminal::size()?;
+            (w.min(current_w), h.min(current_h))
+        } else {
+            (w, h)
+        };
+        if state.hunks.is_none() && !tree_fits(w, h) {
+            match key.code {
+                KeyCode::Char('q') => break,
+                KeyCode::Esc => {}
+                _ => continue,
+            }
         }
         if let Some(pane) = state.hunks.as_mut() {
             if pane.in_line_mode() {
@@ -1413,8 +1500,27 @@ fn run_inner(
                 KeyCode::Char('/') => state.search = true,
                 KeyCode::Char('?') => state.help = !state.help,
                 KeyCode::Char('d') => state.detail_only = !state.detail_only,
+                KeyCode::Char('m')
+                    if key.kind == KeyEventKind::Press
+                        && key.modifiers.is_empty()
+                        && !state.help =>
+                {
+                    state.marked_only = !state.marked_only;
+                    state.reconcile();
+                }
+                KeyCode::Char('n' | 'N')
+                    if (key.modifiers.is_empty() || key.modifiers == KeyModifiers::SHIFT)
+                        && !state.help =>
+                {
+                    state.next_mark(key.code == KeyCode::Char('N'));
+                }
+                KeyCode::Char(' ')
+                    if key.kind != KeyEventKind::Press
+                        || !key.modifiers.is_empty()
+                        || state.help => {}
                 KeyCode::Esc => {
                     state.query.clear();
+                    state.marked_only = false;
                     if !state.mutation_disabled {
                         state.feedback = None;
                     }
@@ -1557,7 +1663,7 @@ mod tests {
         assert_eq!(calls, ["src/a.rs", "src/a.rs", "src/b.rs"]);
     }
     #[test]
-    fn projection_cache_tracks_query_folds_marks_and_refresh() {
+    fn projection_cache_tracks_membership_not_normal_marks() {
         let mut state = State::new(view());
         let first = state.entries();
         assert!(Rc::ptr_eq(&first, &state.entries()));
@@ -1569,11 +1675,23 @@ mod tests {
         state.folded.insert("src".into());
         assert_eq!(state.entries().len(), 2);
         state.folded.clear();
-        state.marked.insert(0);
-        assert!(state
-            .entries()
-            .iter()
-            .any(|e| e.id == Id::Leaf(0) && e.label.contains("[x]")));
+        state.selected = Some(Id::Leaf(0));
+        let before = state.entries();
+        state.nav(KeyCode::Char(' '), 10);
+        assert!(Rc::ptr_eq(&before, &state.entries()));
+        let mut frame = Vec::new();
+        state.color = false;
+        draw(&mut state, &mut frame, 80, 24, true).unwrap();
+        assert!(String::from_utf8(frame).unwrap().contains("[x] M a.rs"));
+        state.marked_only = true;
+        let filtered_marks = state.entries();
+        assert!(!Rc::ptr_eq(&before, &filtered_marks));
+        assert!(filtered_marks.iter().any(|e| e.id == Id::Leaf(0)));
+        assert!(!filtered_marks.iter().any(|e| e.id == Id::Leaf(1)));
+        state.nav(KeyCode::Char(' '), 10);
+        assert!(state.entries().is_empty());
+        assert!(state.selected.is_none());
+        state.marked_only = false;
         let mut changed = view();
         changed.rows[0].badge = "new".into();
         state.refresh(changed);
@@ -1581,6 +1699,71 @@ mod tests {
             .entries()
             .iter()
             .any(|e| e.id == Id::Leaf(0) && e.label.contains("new")));
+    }
+
+    #[test]
+    fn marked_view_ignores_folds_but_respects_search_and_keeps_marks_by_path() {
+        let mut state = State::new(view());
+        state.marked.extend([0, 1, 2]);
+        state.selected = Some(Id::Folder("src".into()));
+        state.nav(KeyCode::Left, 10);
+        assert!(state.folded.contains("src"));
+        state.next_mark(false);
+        assert_eq!(state.selected, Some(Id::Leaf(2)));
+        state.marked_only = true;
+        state.next_mark(false);
+        assert_eq!(state.selected, Some(Id::Leaf(0)));
+        state.next_mark(true);
+        assert_eq!(state.selected, Some(Id::Leaf(2)));
+        state.query = "b.rs".into();
+        state.reconcile();
+        state.next_mark(false);
+        assert_eq!(state.selected, Some(Id::Leaf(1)));
+        state.open_batch();
+        assert_eq!(state.batch.as_ref().unwrap().hidden, 2);
+        state.cancel_batch();
+        let mut refreshed = view();
+        refreshed.rows.remove(0);
+        refreshed.rows.reverse();
+        state.refresh(refreshed);
+        assert_eq!(state.selected, Some(Id::Leaf(1)));
+        assert_eq!(state.view.rows[1].path, "src/b.rs");
+        assert_eq!(state.marked, [0, 1].into_iter().collect());
+        state.marked_only = false;
+        state.query.clear();
+        state.reconcile();
+        assert!(state.folded.contains("src"));
+        assert!(!state.entries().iter().any(|e| e.id == Id::Leaf(1)));
+    }
+
+    #[test]
+    fn preview_skips_hidden_frames_and_reloads_when_revealed() {
+        let mut state = State::new(view());
+        let mut calls = Vec::new();
+        let mut preview = |path: &str| {
+            calls.push(path.to_owned());
+            Ok(format!("version {}", calls.len()))
+        };
+        state.selected = Some(Id::Leaf(0));
+        state.prepare_preview(40, 12, Some(&mut preview));
+        state.selected = Some(Id::Leaf(1));
+        state.prepare_preview(40, 12, Some(&mut preview));
+        assert!(state.preview_cache.is_none());
+        state.detail_only = true;
+        state.prepare_preview(40, 12, Some(&mut preview));
+        assert_eq!(state.preview_cache.as_ref().unwrap().1, "version 1");
+        state.prepare_preview(80, 24, Some(&mut preview));
+        state.help = true;
+        state.prepare_preview(120, 40, Some(&mut preview));
+        assert!(state.preview_cache.is_none());
+        state.help = false;
+        state.prepare_preview(12, 3, Some(&mut preview));
+        assert!(state.preview_cache.is_none());
+        state.prepare_preview(120, 40, Some(&mut preview));
+        assert_eq!(state.preview_cache.as_ref().unwrap().1, "version 2");
+        state.refresh(view());
+        state.prepare_preview(120, 40, Some(&mut preview));
+        assert_eq!(calls, ["src/b.rs", "src/b.rs", "src/b.rs"]);
     }
 
     #[test]

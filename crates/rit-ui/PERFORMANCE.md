@@ -87,3 +87,43 @@ python3 crates/rit-ui/tests/pty_smoke.py target/debug/examples/tree
 
 The benchmark's direct libc dependency is development-only (MIT OR Apache-2.0,
 same version already used transitively on Linux).
+
+## Marking and preview follow-up
+
+The normal tree now keeps mark state outside its cached projection and draws
+the checkbox only for visible rows. Marked-only mode (`m`) filters membership,
+temporarily expands folded folders, and still intersects the active search.
+`n` and `N` jump between visible marks without staging. Batch confirmation still
+lists **all** marked files and counts those hidden by search or tree folds.
+
+To reproduce the marking comparison, export the public base and copy the same
+benchmark (no dependency changes are needed from this base):
+
+```sh
+baseline="$(mktemp -d)"
+git archive 164e225ee95d4391a15df607addad28c81990961 | tar -x -C "$baseline"
+cp crates/rit-ui/src/benchmark.rs "$baseline/crates/rit-ui/src/benchmark.rs"
+for iteration in 1 2 3; do
+  (cd "$baseline" && NO_COLOR=1 cargo test -p rit-ui --release --locked ui_processing_benchmark -- --ignored --nocapture)
+  NO_COLOR=1 cargo test -p rit-ui --release --locked ui_processing_benchmark -- --ignored --nocapture
+done
+```
+
+On Linux x86-64, rustc 1.101.0, same locked versions and fixture, the medians
+of three interleaved release-run thread CPU p50/p95 measurements were:
+
+| Rows | Mark + draw before (ms) | Mark + draw after (ms) |
+|---:|---:|---:|
+| 1,000 | 0.8603 / 0.9200 | 0.0238 / 0.0256 |
+| 10,000 | 8.9608 / 11.3271 | 0.0667 / 0.0871 |
+
+This exercises repeated marking of the selected leaf in the unfiltered tree.
+The 10k draw-only p95 was 0.0367 → 0.0572 ms, navigation 0.0326 → 0.0337 ms,
+and filter + draw 4.5901 → 4.6141 ms on these runs. Do not infer a general
+rendering, search, I/O, terminal-latency or memory improvement from the results.
+
+The preview callback is not invoked while the detail pane is hidden by compact
+tree mode, Help, a modal, or dimensions too small to render. The first visible
+frame reloads the selected file, then reuses the single-path preview until a
+selection, visibility, or repository-view change. The callback-count test
+exercises that visibility contract independently of the processing benchmark.

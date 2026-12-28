@@ -1,1 +1,24 @@
 /target/
+
+# Private working notes, never publish even if stored under a docs folder.
+.private/
+PLAN/
+TASK/
+TODO/
+NHAT_KY/
+PLAN
+TASK
+TODO
+NHAT_KY
+PLAN.*
+TASK.*
+TODO.*
+NHAT_KY.*
+plan.md
+task.md
+todo.md
+nhat_ky.md
+*.log
+logs/
+checklist.md
+CHECKLIST.md

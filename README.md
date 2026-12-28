@@ -1,5 +1,7 @@
 # RIT / RITHOST
 
+[![Linux CI](https://github.com/NirussVn0/rit-rust/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/NirussVn0/rit-rust/actions/workflows/ci.yml) · [MIT license](LICENSE)
+
 **Start here: [first local preview and runnable quickstart](docs/PREVIEW.md).**
 
 Two experimental Rust command-line binaries, with a shared interactive keyboard tree viewer. They operate natively on a narrow local subset of Git formats. Git is only a test/benchmark oracle.
@@ -8,9 +10,27 @@ Two experimental Rust command-line binaries, with a shared interactive keyboard 
 
 **Host naming:** The executable and token variable are now `rithost` and `RITHOST_TOKEN`. The hosted MCP serverInfo name and HTTP Bearer realm are both `rithost`; update any client configuration that expects the previous spellings.
 
+## Which clone command should I use?
+
+| Source | Command | Token |
+| --- | --- | --- |
+| Local supported Git repository | `rit clone PATH DEST` | None |
+| Local RITHOST loopback snapshot | `rit clone http://127.0.0.1:PORT/NAME.git DEST` | RITHOST server token; a scoped policy token for a registered snapshot |
+| GitHub or another Internet host | `git clone URL DEST` | Public GitHub repositories do not require a token; use your Git client's standard credentials for private repositories |
+
+A RITHOST token authenticates access to your local service; it is not a GitHub token. RIT's native `clone` does not support GitHub URLs and does not promise full Git parity. For a GitHub repository you can first use stock Git, then try `rit -C DEST tui --read-only` on supported repository layouts. Do not send or commit either type of token.
+
+## Interactive workspace
+
+![Actual PTY capture of RIT marked-file view on a disposable fixture](docs/assets/rit-marked-demo.png)
+
+Use **m** to show marked files only, **n/N** to jump between visible marks, and **Esc** to return to the complete tree. Search still scopes the marked-only view; folded folders temporarily expand without losing their prior state. Filtered-out marks remain selected for explicit batch confirmation. Marks alone never change the index. Narrow hidden previews do not read diffs, and mutation keys are blocked while the terminal is too small to show the selected row.
+
+In the 10,000-row synthetic release benchmark, warmed mark-and-draw CPU p95 fell from 11.3271 ms to 0.0871 ms (same machine/toolchain, median across three interleaved runs). This is processing time, not network, filesystem, or end-to-end terminal latency; draw-only p95 did not improve. See [the benchmark and limits](crates/rit-ui/PERFORMANCE.md).
+
 ## Build and install independently
 
-Linux x86_64 development; requires Cargo/Rust and a C toolchain if selected dependencies need one.
+Linux x86_64 development. CI uses Rust 1.101.0, the committed Cargo.lock and a C toolchain for native dependencies. Git, Python 3 and OpenSSL are needed for the test fixtures, not to operate the native TUI.
 
 ```sh
 cargo build --locked --bin rit
@@ -184,7 +204,16 @@ python3 bench/local.py --rit target/release/rit --files 100 --runs 5
 python3 bench/resources.py --rit target/release/rit --rithost target/release/rithost --files 1000 --runs 5
 ```
 
-The test harness requires stock Git. No Git process is started by runtime code. Benchmark results apply only to the specified fixture and machine; do not extrapolate to remote transfer or large Git histories.
+The [Linux CI workflow](.github/workflows/ci.yml) builds both binaries and runs the workspace tests, local quickstart, real terminal tests, loopback HTTP/TLS and MCP fixtures, and disposable Git oracles. Neither CI nor these local fixtures deploys a service. Opt-in benchmarks and the legacy two-binary comparison `tests/fuzzy_refs_pty.py` are manual; the comparison needs a separate alpha10 binary. No Git process is started by runtime code.
+
+### TUI performance budget
+
+| Workload | Target on the 10k-row release fixture | Prior measured reference |
+| --- | --- | --- |
+| Warm navigation, thread CPU p95 | ≤ 1 ms | 0.0380 ms |
+| Filter and draw, thread CPU p95 | ≤ 16 ms | 6.7362 ms; separate rerun 15.6841 ms |
+
+These are local processing targets and historical measurements, not CI pass/fail thresholds or an SSH/network latency claim. Timings exclude real terminal output, Git I/O and display latency. See the [benchmark procedure and limitations](crates/rit-ui/PERFORMANCE.md); there is no measured GitHub clone performance.
 
 Local registry operators can run `rithost --root ROOT managed --database DB verify-head ID` for a bounded native closure check (no repair or publication). See [verify-head](docs/managed-verify-head.md).
 

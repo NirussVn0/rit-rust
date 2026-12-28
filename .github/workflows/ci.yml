@@ -1,0 +1,80 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  linux:
+    name: Linux / Rust 1.101.0
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      CARGO_TERM_COLOR: always
+      TERM: xterm-256color
+      NO_COLOR: "1"
+      GIT_CONFIG_NOSYSTEM: "1"
+      GIT_CONFIG_GLOBAL: /dev/null
+      GIT_TERMINAL_PROMPT: "0"
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+
+      - name: Install pinned Rust toolchain
+        run: |
+          rustup toolchain install 1.101.0 --profile minimal --component rustfmt --component clippy
+          rustup override set 1.101.0
+          rustc --version
+          cargo --version
+          git --version
+          python3 --version
+          openssl version
+
+      - name: Format and lint
+        run: |
+          cargo fmt --all -- --check
+          cargo clippy --locked --workspace --all-targets -- -D warnings
+
+      - name: Workspace tests
+        run: cargo test --locked --workspace --all-targets
+
+      - name: Build both CLI binaries and TUI examples
+        run: |
+          cargo build --locked --bins
+          cargo build --locked -p rit-ui --examples
+
+      - name: Local preview quickstart
+        run: PATH="$PWD/target/debug:$PATH" sh examples/local-preview.sh
+
+      - name: Real terminal tests
+        run: |
+          python3 crates/rit-ui/tests/pty_smoke.py target/debug/examples/tree
+          python3 crates/rit-ui/tests/history_pty.py target/debug/examples/history
+          python3 tests/tui_cli_pty.py target/debug/rit target/debug/rithost
+          python3 tests/managed_tui_pty.py target/debug/rithost
+          python3 tests/tui_marks_pty.py target/debug/rit
+          for test in tests/{tui_batch,tui_hunks,tui_lines,history_cli,history_compare,historical_blob,merge_parent,raw_blob,reflog_file,reflog,stash_roles,switch_preview}_pty.py; do
+            python3 "$test" target/debug/rit
+          done
+
+      - name: CLI, smart HTTP, TLS and MCP fixtures
+        run: |
+          for test in tests/{http,https,scoped_http,mcp}_cli.py; do
+            python3 "$test" target/debug/rit target/debug/rithost
+          done
+          python3 tests/stock_https_delta_cli.py target/debug/rit
+          for test in tests/{export_new,reflog_cli,stash_cli,worktrees_cli}.py; do
+            python3 "$test" target/debug/rit
+          done
+
+      - name: Disposable Git interoperability oracles
+        run: |
+          for test in tests/{branch_workflow,pull_plan,selected_fetch,selected_push}_oracle.py; do
+            python3 "$test" target/debug/rit
+          done
+          python3 tests/receive_proposal_oracle.py
+          python3 tests/receive_recovery_oracle.py
