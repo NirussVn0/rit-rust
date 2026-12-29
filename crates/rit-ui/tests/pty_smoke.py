@@ -78,7 +78,8 @@ try:
         # so a mistaken action would still be visible in its final footer.
         os.write(master, b"\x1b[200~s\x1b[201~?")
         frame = wait_for(b"Keyboard commands")
-        frame += wait_for(b"s stage selected") if b"s stage selected" not in frame.split(b"Keyboard commands")[-1] else b""
+        # Help has its own footer; wait for the complete modal frame.
+        frame += wait_for(b"Esc/? back") if b"Esc/? back" not in frame.split(b"Keyboard commands")[-1] else b""
         assert b"Stage action completed" not in frame
         assert b"Stage action error" not in frame
         os.write(master, b"?s")

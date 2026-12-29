@@ -183,6 +183,7 @@ struct State {
     selected: Option<Id>,
     start: usize,
     help: bool,
+    help_scroll: usize,
     detail_only: bool,
     preview_scroll: usize,
     feedback: Option<String>,
@@ -209,6 +210,7 @@ impl State {
             selected: None,
             start: 0,
             help: false,
+            help_scroll: 0,
             detail_only: false,
             preview_scroll: 0,
             feedback: None,
@@ -1046,7 +1048,7 @@ fn draw(state: &mut State, stdout: &mut impl Write, w: u16, h: u16, actions: boo
             stdout,
             MoveTo((tree_width + 2) as u16, 1),
             SetAttribute(Attribute::Bold),
-            Print("DETAIL"),
+            Print(if state.help { "HELP" } else { "DETAIL" }),
             SetAttribute(Attribute::Reset)
         )?;
         for line in 2..2 + visible {
@@ -1141,13 +1143,14 @@ fn draw(state: &mut State, stdout: &mut impl Write, w: u16, h: u16, actions: boo
         } else {
             state.details()
         };
-        state.preview_scroll = state.preview_scroll.min(lines.len().saturating_sub(1));
-        for (i, line) in lines
-            .iter()
-            .skip(if state.help { 0 } else { state.preview_scroll })
-            .take(visible)
-            .enumerate()
-        {
+        let offset = if state.help {
+            state.help_scroll = state.help_scroll.min(lines.len().saturating_sub(visible));
+            state.help_scroll
+        } else {
+            state.preview_scroll = state.preview_scroll.min(lines.len().saturating_sub(1));
+            state.preview_scroll
+        };
+        for (i, line) in lines.iter().skip(offset).take(visible).enumerate() {
             let right_width = width.saturating_sub(left);
             queue!(
                 stdout,
@@ -1166,7 +1169,9 @@ fn draw(state: &mut State, stdout: &mut impl Write, w: u16, h: u16, actions: boo
             )?;
         }
     }
-    let footer = if state.mutation_disabled {
+    let footer = if state.help {
+        "j/k scroll  Esc/? back  q quit"
+    } else if state.mutation_disabled {
         "STALE VIEW • reopen TUI (actions disabled) • q quit"
     } else if state.search {
         "SEARCH: type • Enter apply • Esc clear"
@@ -1436,6 +1441,36 @@ fn run_inner(
             }
             continue;
         }
+        if state.help {
+            // Keep the tree, search, marks, preview offset and write actions
+            // untouched until Help closes. A release is ignored by the outer loop.
+            match key.code {
+                KeyCode::Char('q') => break,
+                KeyCode::Esc | KeyCode::Char('?') if key.kind == KeyEventKind::Press => {
+                    state.help = false
+                }
+                KeyCode::Down | KeyCode::Char('j' | 'J') => {
+                    state.help_scroll = state.help_scroll.saturating_add(1)
+                }
+                KeyCode::Up | KeyCode::Char('k' | 'K') => {
+                    state.help_scroll = state.help_scroll.saturating_sub(1)
+                }
+                KeyCode::PageDown => {
+                    state.help_scroll = state
+                        .help_scroll
+                        .saturating_add(h.saturating_sub(3) as usize)
+                }
+                KeyCode::PageUp => {
+                    state.help_scroll = state
+                        .help_scroll
+                        .saturating_sub(h.saturating_sub(3) as usize)
+                }
+                KeyCode::Home => state.help_scroll = 0,
+                KeyCode::End => state.help_scroll = usize::MAX,
+                _ => {}
+            }
+            continue;
+        }
         if state.search {
             match key.code {
                 KeyCode::Esc => {
@@ -1458,9 +1493,7 @@ fn run_inner(
             match key.code {
                 KeyCode::Char('q') => break,
                 KeyCode::Char('s')
-                    if key.kind == KeyEventKind::Press
-                        && key.modifiers.is_empty()
-                        && !state.help =>
+                    if key.kind == KeyEventKind::Press && key.modifiers.is_empty() =>
                 {
                     if !state.mutation_disabled {
                         if let Some(handler) = repo_action.as_deref_mut() {
@@ -1471,9 +1504,7 @@ fn run_inner(
                     }
                 }
                 KeyCode::Char('u')
-                    if key.kind == KeyEventKind::Press
-                        && key.modifiers.is_empty()
-                        && !state.help =>
+                    if key.kind == KeyEventKind::Press && key.modifiers.is_empty() =>
                 {
                     if let Some(handler) = repo_action.as_deref_mut() {
                         state.selected_action(ActionKind::Unstage, handler);
@@ -1482,7 +1513,6 @@ fn run_inner(
                 KeyCode::Char('S')
                     if key.kind == KeyEventKind::Press
                         && (key.modifiers.is_empty() || key.modifiers == KeyModifiers::SHIFT)
-                        && !state.help
                         && state.repo_actions =>
                 {
                     state.open_batch();
@@ -1490,41 +1520,37 @@ fn run_inner(
                 KeyCode::Char('v')
                     if key.kind == KeyEventKind::Press
                         && key.modifiers.is_empty()
-                        && state.hunk_actions
-                        && !state.help =>
+                        && state.hunk_actions =>
                 {
                     if let Some(load) = hunk_snapshot.as_deref_mut() {
                         state.open_hunks(load);
                     }
                 }
                 KeyCode::Char('/') => state.search = true,
-                KeyCode::Char('?') => state.help = !state.help,
+                KeyCode::Char('?') if key.kind == KeyEventKind::Press => {
+                    state.help_scroll = 0;
+                    state.help = true;
+                }
                 KeyCode::Char('d') => state.detail_only = !state.detail_only,
                 KeyCode::Char('m')
-                    if key.kind == KeyEventKind::Press
-                        && key.modifiers.is_empty()
-                        && !state.help =>
+                    if key.kind == KeyEventKind::Press && key.modifiers.is_empty() =>
                 {
                     state.marked_only = !state.marked_only;
                     state.reconcile();
                 }
                 KeyCode::Char('n' | 'N')
-                    if (key.modifiers.is_empty() || key.modifiers == KeyModifiers::SHIFT)
-                        && !state.help =>
+                    if (key.modifiers.is_empty() || key.modifiers == KeyModifiers::SHIFT) =>
                 {
                     state.next_mark(key.code == KeyCode::Char('N'));
                 }
                 KeyCode::Char(' ')
-                    if key.kind != KeyEventKind::Press
-                        || !key.modifiers.is_empty()
-                        || state.help => {}
+                    if key.kind != KeyEventKind::Press || !key.modifiers.is_empty() => {}
                 KeyCode::Esc => {
                     state.query.clear();
                     state.marked_only = false;
                     if !state.mutation_disabled {
                         state.feedback = None;
                     }
-                    state.help = false;
                     state.detail_only = false;
                     state.reconcile();
                 }

@@ -59,6 +59,32 @@ with tempfile.TemporaryDirectory(prefix="rit-marks-pty-") as temp:
             expect(master, b"Resize / q")
             assert index_bytes() == initial, "stage dispatched with invisible selection"
 
+            # Help is a modal: even in a short terminal its last commands are
+            # reachable without changing the selected file, marks, or index.
+            resize(slave, 40, 8)
+            os.write(master, b".")
+            expect(master, b"TREE", b"aa.txt")
+            os.write(master, b"?")
+            expect(master, b"Keyboard commands")
+            os.write(master, b"j\x1b[Bjjjjjjjj")
+            expect(master, b"v: typed unstaged diff")
+            os.write(master, b"Ssu vm/d\r")
+            expect(master, b"Esc/? back")
+            assert index_bytes() == initial
+            os.write(master, b"k\x1b[Akkkkkkkk")
+            expect(master, b"Keyboard commands")
+            os.write(master, b"\x1b")
+            expect(master, b"TREE", b">[ ]  ? aa.txt", b"0 marked")
+
+            resize(slave, 80, 24)
+            os.write(master, b".")
+            expect(master, b"TREE", b"DETAIL")
+            os.write(master, b"?")
+            expect(master, b"Keyboard commands", b"v: typed unstaged diff")
+            os.write(master, b"j\x1b[Bs?")
+            expect(master, b"TREE", b">[ ]  ? aa.txt", b"0 marked", b"v diff")
+            assert index_bytes() == initial
+
             resize(slave, 40, 12)
             os.write(master, b".")
             expect(master, b"TREE", b"aa.txt", b"m:marks")
@@ -105,6 +131,11 @@ with tempfile.TemporaryDirectory(prefix="rit-marks-pty-") as temp:
             os.write(master, b"u")
             expect(master, b"Resize / q")
             assert index_bytes() == staged_index, "unstage dispatched with invisible selection"
+            resize(slave, 80, 24)
+            os.write(master, b".")
+            expect(master, b"TREE", b"DETAIL")
+            os.write(master, b"?")
+            expect(master, b"Keyboard commands")
             os.write(master, b"q")
             expect(master, b"\x1b[?1049l")
             assert proc.wait(timeout=5) == 0
@@ -116,4 +147,4 @@ with tempfile.TemporaryDirectory(prefix="rit-marks-pty-") as temp:
     finally:
         os.close(master)
         os.close(slave)
-print("Actual marked-only navigation, 12/40/80/120-column resize, index guards and terminal restoration PASS")
+print("Actual modal help/marked navigation, 12/40/80/120-column resize, index guards and terminal restoration PASS")
