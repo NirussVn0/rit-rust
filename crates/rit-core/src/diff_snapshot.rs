@@ -95,13 +95,14 @@ impl Repository {
     /// hunk list. Any state change while it is being read is rejected.
     pub fn diff_snapshot(&self, path: &str) -> Result<DiffSnapshot> {
         safe_path(path)?;
-        self.validate_layout_inner(false)?;
+        let policy = self.validate_layout_inner(false)?;
         let (index, fingerprint) = self.read_index_snapshot()?;
-        let snapshot = self.snapshot_from_index(path, &index, fingerprint)?;
+        let snapshot = self.snapshot_from_index(path, &index, fingerprint, policy)?;
         if self.index_fingerprint()? != snapshot.index_fingerprint
             || self.head_ref()? != snapshot.branch
             || self.read_ref(&snapshot.branch)? != snapshot.tip
-            || self.worktree_version(path)? != snapshot.worktree
+            || self.worktree_version(path, self.local_file_mode_policy()?, snapshot.index.mode)?
+                != snapshot.worktree
         {
             return Err(invalid("diff changed during snapshot"));
         }
@@ -113,6 +114,7 @@ impl Repository {
         path: &str,
         index: &BTreeMap<String, Entry>,
         fingerprint: Option<String>,
+        policy: FileModePolicy,
     ) -> Result<DiffSnapshot> {
         safe_path(path)?;
         let branch = self.head_ref()?;
@@ -120,7 +122,7 @@ impl Repository {
         let head_entry = self.preview_head_entry_at(tip.as_deref(), path)?;
         let head = self.entry_version(head_entry.as_ref())?;
         let index = self.entry_version(index.get(path))?;
-        let worktree = self.worktree_version(path)?;
+        let worktree = self.worktree_version(path, policy, index.mode)?;
         let staged = compare(&head, &index);
         // An unverified HEAD version disallows partial staging even if the
         // index/worktree happen to be small text.
@@ -148,9 +150,14 @@ impl Repository {
             content: convert(content),
         })
     }
-    fn worktree_version(&self, path: &str) -> Result<DiffVersion> {
+    fn worktree_version(
+        &self,
+        path: &str,
+        policy: FileModePolicy,
+        index_mode: Option<u32>,
+    ) -> Result<DiffVersion> {
         let p = self.worktree()?.join(path);
-        let (content, mode) = preview::preview_file(&p)?;
+        let (content, mode) = preview::preview_file(&p, policy, index_mode)?;
         let oid = match &content {
             Content::Bytes(data) => {
                 let mut encoded = format!("blob {}\0", data.len()).into_bytes();
@@ -209,7 +216,7 @@ impl Repository {
         {
             return Err(invalid("attribute/submodule editing unsupported"));
         }
-        self.validate_layout_inner(false)?;
+        let policy = self.validate_layout_inner(false)?;
         self.worktree()?;
         self.reject_attributes()?;
         let lock = Lock::new(&self.git_dir.join("index"))?;
@@ -222,7 +229,7 @@ impl Repository {
         {
             return Err(invalid("stale diff selection"));
         }
-        let current = self.snapshot_from_index(&snapshot.path, &index, fingerprint)?;
+        let current = self.snapshot_from_index(&snapshot.path, &index, fingerprint, policy)?;
         if current != *snapshot {
             return Err(invalid("stale or altered diff snapshot"));
         }
@@ -265,7 +272,8 @@ impl Repository {
         // an immutable unreachable blob, but no partial index update.
         if self.head_ref()? != current.branch
             || self.read_ref(&current.branch)? != current.tip
-            || self.worktree_version(&current.path)? != current.worktree
+            || self.worktree_version(&current.path, self.local_file_mode_policy()?, Some(mode))?
+                != current.worktree
         {
             return Err(invalid("diff changed before staging"));
         }

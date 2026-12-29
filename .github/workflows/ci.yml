@@ -16,8 +16,6 @@ jobs:
       CARGO_TERM_COLOR: always
       TERM: xterm-256color
       NO_COLOR: "1"
-      GIT_CONFIG_NOSYSTEM: "1"
-      GIT_CONFIG_GLOBAL: /dev/null
       GIT_TERMINAL_PROMPT: "0"
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
@@ -35,11 +33,17 @@ jobs:
           openssl version
 
       - name: Format and lint
+        env:
+          GIT_CONFIG_NOSYSTEM: "1"
+          GIT_CONFIG_GLOBAL: /dev/null
         run: |
           cargo fmt --all -- --check
           cargo clippy --locked --workspace --all-targets -- -D warnings
 
       - name: Workspace tests
+        env:
+          GIT_CONFIG_NOSYSTEM: "1"
+          GIT_CONFIG_GLOBAL: /dev/null
         run: cargo test --locked --workspace --all-targets
 
       - name: Build both CLI binaries and TUI examples
@@ -48,9 +52,15 @@ jobs:
           cargo build --locked -p rit-ui --examples
 
       - name: Local preview quickstart
+        env:
+          GIT_CONFIG_NOSYSTEM: "1"
+          GIT_CONFIG_GLOBAL: /dev/null
         run: PATH="$PWD/target/debug:$PATH" sh examples/local-preview.sh
 
       - name: Real terminal tests
+        env:
+          GIT_CONFIG_NOSYSTEM: "1"
+          GIT_CONFIG_GLOBAL: /dev/null
         run: |
           python3 crates/rit-ui/tests/pty_smoke.py target/debug/examples/tree
           python3 crates/rit-ui/tests/history_pty.py target/debug/examples/history
@@ -62,6 +72,9 @@ jobs:
           done
 
       - name: CLI, smart HTTP, TLS and MCP fixtures
+        env:
+          GIT_CONFIG_NOSYSTEM: "1"
+          GIT_CONFIG_GLOBAL: /dev/null
         run: |
           for test in tests/{http,https,scoped_http,mcp}_cli.py; do
             python3 "$test" target/debug/rit target/debug/rithost
@@ -72,9 +85,13 @@ jobs:
           done
 
       - name: Disposable Git interoperability oracles
+        env:
+          GIT_CONFIG_NOSYSTEM: "1"
+          GIT_CONFIG_GLOBAL: /dev/null
         run: |
-          for test in tests/{branch_workflow,pull_plan,selected_fetch,selected_push}_oracle.py; do
+          for test in tests/{branch_workflow,default_push,pull_plan,selected_fetch,selected_push}_oracle.py; do
             python3 "$test" target/debug/rit
           done
+          python3 tests/file_mode_cli.py target/debug/rit
           python3 tests/receive_proposal_oracle.py
           python3 tests/receive_recovery_oracle.py

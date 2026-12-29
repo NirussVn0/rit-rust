@@ -21,7 +21,7 @@ impl Repository {
         let wd = self.worktree()?;
         let file = wd.join(path);
         no_symlink(&file)?;
-        self.validate_layout()?;
+        let mode_policy = self.validate_layout_inner(true)?;
         let tip = self.head_tip()?;
         let head = self.preview_head_entry_at(tip.as_deref(), path)?;
         let index = self.read_index()?.remove(path);
@@ -33,7 +33,7 @@ impl Repository {
             Some(self.preview_blob(index.as_ref())?)
         };
         let current = staged.as_ref().unwrap_or(&old);
-        let working = preview_file(&file)?;
+        let working = preview_file(&file, mode_policy, index.as_ref().map(|e| e.mode))?;
         let mut out = String::new();
         writeln!(out, "STAGED (HEAD → index)").unwrap();
         if head == index {
@@ -156,7 +156,11 @@ impl Repository {
     }
 }
 
-pub(super) fn preview_file(path: &Path) -> Result<(Content, Option<u32>)> {
+pub(super) fn preview_file(
+    path: &Path,
+    policy: FileModePolicy,
+    index_mode: Option<u32>,
+) -> Result<(Content, Option<u32>)> {
     no_symlink(path)?;
     let meta = match fs::symlink_metadata(path) {
         Ok(meta) => meta,
@@ -166,7 +170,7 @@ pub(super) fn preview_file(path: &Path) -> Result<(Content, Option<u32>)> {
     if !meta.is_file() {
         return Err(invalid("preview accepts one regular file"));
     }
-    let mode = Some(file_mode(&meta));
+    let mode = Some(policy.regular(&meta, index_mode));
     if meta.len() > MAX_BYTES as u64 {
         return Ok((Content::Large, mode));
     }

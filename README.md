@@ -24,7 +24,7 @@ A RITHOST token authenticates access to your local service; it is not a GitHub t
 
 ![Actual PTY capture of RIT marked-file view on a disposable fixture](docs/assets/rit-marked-demo.png)
 
-Use **m** to show marked files only, **n/N** to jump between visible marks, and **Esc** to return to the complete tree. Search still scopes the marked-only view; folded folders temporarily expand without losing their prior state. Filtered-out marks remain selected for explicit batch confirmation. Marks alone never change the index. Narrow hidden previews do not read diffs, and mutation keys are blocked while the terminal is too small to show the selected row.
+Use **m** to show marked files only, **n/N** to jump between visible marks, and **Esc** to return to the complete tree. Search still scopes the marked-only view; folded folders temporarily expand without losing their prior state. Filtered-out marks remain selected for explicit batch confirmation. Marks alone never change the index. On supported Unix worktrees, status, diffs and staging respect the owner execute bit and repository-local `core.filemode=false` preserves tracked index modes. Narrow hidden previews do not read diffs, and mutation keys are blocked while the terminal is too small to show the selected row.
 
 In the 10,000-row synthetic release benchmark, warmed mark-and-draw CPU p95 fell from 11.3271 ms to 0.0871 ms (same machine/toolchain, median across three interleaved runs). This is processing time, not network, filesystem, or end-to-end terminal latency; draw-only p95 did not improve. See [the benchmark and limits](crates/rit-ui/PERFORMANCE.md).
 
@@ -62,7 +62,7 @@ rit -C work diff example.txt
 rithost --root host import copy work
 rithost --root host export copy snapshot.git
 ```
-Import/export preserve only the supported HEAD branch as verified bare snapshots, not an entire repository or multi-branch backup.
+Import/export preserve only the supported HEAD branch as verified bare snapshots, not an entire repository or multi-branch backup. Local push requires a distinct, non-nested bare target with the matching symbolic branch and a simple core configuration (the single inert origin URL from a stock bare clone is also accepted). It refuses a checked-out repository (including its direct `.git` directory), registered linked worktrees and non-fast-forward updates.
 
 ## Authenticated loopback-only HTTP snapshot
 

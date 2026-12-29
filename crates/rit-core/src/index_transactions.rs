@@ -129,7 +129,7 @@ impl Repository {
         expected_head: Option<ExpectedHead<'_>>,
     ) -> Result<()> {
         let selected = selected_paths(paths)?;
-        self.validate_layout_inner(false)?;
+        let mode_policy = self.validate_layout_inner(false)?;
         let wd = self.worktree()?;
         self.reject_attributes()?;
         let lock = Lock::new(&self.git_dir.join("index"))?;
@@ -159,7 +159,10 @@ impl Repository {
                     if m.len() > MAX_OBJECT as u64 {
                         return Err(invalid("file exceeds supported limit"));
                     }
-                    planned.push((name.clone(), Some(file_mode(&m))));
+                    planned.push((
+                        name.clone(),
+                        Some(mode_policy.regular(&m, original.get(name).map(|e| e.mode))),
+                    ));
                 }
                 Ok(_) => return Err(invalid("add accepts explicit regular file only")),
                 Err(e) if e.kind() == io::ErrorKind::NotFound => {
@@ -177,7 +180,9 @@ impl Repository {
                 let p = wd.join(&name);
                 no_symlink(&p)?;
                 let m = fs::symlink_metadata(&p)?;
-                if !m.is_file() || file_mode(&m) != mode {
+                if !m.is_file()
+                    || mode_policy.regular(&m, original.get(&name).map(|e| e.mode)) != mode
+                {
                     return Err(invalid("file type/mode changed while staging"));
                 }
                 let data = read_small(&p, MAX_OBJECT)?;
@@ -199,6 +204,9 @@ impl Repository {
         validate_index(&candidate)?;
         if let Some(head) = expected_head {
             head.check(self)?;
+        }
+        if self.local_file_mode_policy()? != mode_policy {
+            return Err(invalid("core.fileMode changed while staging"));
         }
         if candidate == original {
             return Ok(());

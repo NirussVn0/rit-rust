@@ -111,11 +111,17 @@ fn clone_branch_local(src: &Path, dst: &Path, bare: bool, selected: Option<&str>
 
 /// Publish only a fast-forward to a bare local repository's matching branch.
 pub fn push_local(src: &Path, dst: &Path) -> Result<()> {
-    let source = rit_core::Repository::open(src)?;
-    let target = rit_core::Repository::open(dst)?;
-    if target.work_dir.is_some() {
-        bail!("push target must be bare");
+    let src = fetch_real_directory(src)?;
+    let dst = fetch_real_directory(dst)?;
+    if src.starts_with(&dst) || dst.starts_with(&src) {
+        bail!("source and destination must be distinct, non-nested repositories");
     }
+    let source = rit_core::Repository::open(&src)?;
+    let target = rit_core::Repository::open(&dst)?;
+    if target.work_dir.is_some() || source.git_dir == target.git_dir {
+        bail!("push requires a distinct bare target");
+    }
+    target.confirm_default_bare_receive_target()?;
     let branch = source.head_ref()?;
     if target.head_ref()? != branch {
         bail!("push requires matching branches");
@@ -130,6 +136,13 @@ pub fn push_local(src: &Path, dst: &Path) -> Result<()> {
         }
     }
     transfer(&source, &target, &tip)?;
+    if source.head_ref()? != branch || source.read_ref(&branch)?.as_deref() != Some(&tip) {
+        bail!("source HEAD changed during push");
+    }
+    target.confirm_default_bare_receive_target()?;
+    if target.head_ref()? != branch {
+        bail!("destination HEAD changed during push");
+    }
     target.cas_ref(&branch, old.as_deref(), &tip)?;
     Ok(())
 }

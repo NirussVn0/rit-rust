@@ -10,6 +10,8 @@ pub use diff_snapshot::{
 };
 mod export_new;
 pub use export_new::export_new;
+mod file_mode;
+use file_mode::FileModePolicy;
 mod ignore_rules;
 mod index_transactions;
 mod packed;
@@ -227,10 +229,10 @@ impl Repository {
         Ok(repo)
     }
     fn validate_layout(&self) -> Result<()> {
-        self.validate_layout_inner(true)
+        self.validate_layout_inner(true).map(|_| ())
     }
     // Index transactions read the index exactly once under the index lock.
-    fn validate_layout_inner(&self, validate_index: bool) -> Result<()> {
+    fn validate_layout_inner(&self, validate_index: bool) -> Result<FileModePolicy> {
         for p in [
             "commondir",
             "refs/replace",
@@ -260,8 +262,28 @@ impl Repository {
         }
         let pack = self.git_dir.join("objects/pack");
         no_symlink(&pack)?;
+        let mode_policy = self.local_file_mode_policy()?;
+        let hooks = self.git_dir.join("hooks");
+        no_symlink(&hooks)?;
+        if hooks.is_dir() {
+            for h in fs::read_dir(hooks)? {
+                let h = h?;
+                if !h.file_name().to_string_lossy().ends_with(".sample") {
+                    return Err(invalid("custom hooks unsupported"));
+                }
+            }
+        }
+        if validate_index && self.work_dir.is_some() {
+            self.read_index()?;
+        }
+        self.head_ref()?;
+        Ok(mode_policy)
+    }
+    fn local_file_mode_policy(&self) -> Result<FileModePolicy> {
+        no_symlink(&self.git_dir.join("config"))?;
         let cfg = String::from_utf8(read_small(&self.git_dir.join("config"), 1 << 20)?)
             .map_err(|_| invalid("config encoding"))?;
+        let cfg = cfg.strip_prefix('\u{feff}').unwrap_or(&cfg);
         let lc = cfg.to_lowercase();
         for line in lc.lines().map(str::trim) {
             if line.starts_with("[extensions")
@@ -284,25 +306,21 @@ impl Repository {
                 return Err(invalid("unsupported repository format"));
             }
         }
-        let hooks = self.git_dir.join("hooks");
-        no_symlink(&hooks)?;
-        if hooks.is_dir() {
-            for h in fs::read_dir(hooks)? {
-                let h = h?;
-                if !h.file_name().to_string_lossy().ends_with(".sample") {
-                    return Err(invalid("custom hooks unsupported"));
-                }
-            }
-        }
-        if validate_index && self.work_dir.is_some() {
-            self.read_index()?;
-        }
-        self.head_ref()?;
-        Ok(())
+        FileModePolicy::from_config(cfg)
     }
     /// Conservative local-receive profile: plain core-only config, one explicit
     /// bare=true declaration, and no registered linked worktrees.
     pub fn confirm_bare_receive_target(&self) -> Result<()> {
+        self.confirm_bare_target(false)
+    }
+
+    /// Default local push additionally accepts the single inert origin URL
+    /// written by stock Git's ordinary bare clone. No remote is contacted.
+    pub fn confirm_default_bare_receive_target(&self) -> Result<()> {
+        self.confirm_bare_target(true)
+    }
+
+    fn confirm_bare_target(&self, allow_stock_origin: bool) -> Result<()> {
         if self.work_dir.is_some() || self.git_dir.file_name().is_some_and(|n| n == ".git") {
             return Err(invalid("expected a bare repository"));
         }
@@ -314,17 +332,41 @@ impl Repository {
             .map_err(|_| invalid("config encoding"))?;
         let mut core = false;
         let mut bare = false;
+        let mut origin = false;
+        let mut origin_url = false;
         for line in cfg.lines().map(str::trim) {
+            if line.ends_with('\\') {
+                return Err(invalid("bare config continuation unsupported"));
+            }
             if line.is_empty() || line.starts_with('#') || line.starts_with(';') {
                 continue;
             }
-            if line.eq_ignore_ascii_case("[core]") && !core {
+            if line.eq_ignore_ascii_case("[core]") && !core && !origin {
                 core = true;
+                continue;
+            }
+            if allow_stock_origin && core && !origin && line == "[remote \"origin\"]" {
+                origin = true;
                 continue;
             }
             let (key, value) = line
                 .split_once('=')
                 .ok_or_else(|| invalid("unsupported bare config"))?;
+            if origin {
+                // The URL is inert here, but disallow continuation or quoting
+                // that could change the interpretation of subsequent lines.
+                if !origin_url
+                    && key.trim().eq_ignore_ascii_case("url")
+                    && !value.trim().is_empty()
+                    && !value
+                        .chars()
+                        .any(|c| c.is_control() || matches!(c, '\\' | '"'))
+                {
+                    origin_url = true;
+                    continue;
+                }
+                return Err(invalid("unsupported bare clone origin config"));
+            }
             match (
                 core,
                 key.trim().to_ascii_lowercase().as_str(),
@@ -336,8 +378,8 @@ impl Repository {
                 _ => return Err(invalid("unsupported bare config")),
             }
         }
-        if !bare {
-            return Err(invalid("bare=true required"));
+        if !bare || (origin && !origin_url) {
+            return Err(invalid("bare=true and complete origin config required"));
         }
         Ok(())
     }
@@ -799,6 +841,7 @@ impl Repository {
         self.status_impl(true)
     }
     fn status_impl(&self, all: bool) -> Result<Vec<StatusEntry>> {
+        let mode_policy = self.local_file_mode_policy()?;
         let wd = self.worktree()?;
         let index = self.read_index()?;
         let head = self.head_entries()?;
@@ -866,7 +909,9 @@ impl Repository {
                     if file.read(&mut buf[..1])? != 0 {
                         return Err(invalid("file changed size during status"));
                     }
-                    if hex(&hash.finalize()) != e.oid || e.mode != file_mode(&opened) {
+                    if hex(&hash.finalize()) != e.oid
+                        || e.mode != mode_policy.regular(&opened, Some(e.mode))
+                    {
                         'M'
                     } else {
                         ' '
@@ -1059,19 +1104,6 @@ fn decode_commit(bytes: &[u8]) -> Result<(String, Vec<String>, String, String)> 
         return Err(invalid("unsupported or duplicate commit header"));
     }
     Ok((tree.to_owned(), parents, author.to_owned(), m.to_owned()))
-}
-#[cfg(unix)]
-fn file_mode(m: &fs::Metadata) -> u32 {
-    use std::os::unix::fs::PermissionsExt;
-    if m.permissions().mode() & 0o111 != 0 {
-        0o100755
-    } else {
-        0o100644
-    }
-}
-#[cfg(not(unix))]
-fn file_mode(_: &fs::Metadata) -> u32 {
-    0o100644
 }
 #[cfg(unix)]
 fn set_mode(f: &File, mode: u32) -> Result<()> {
