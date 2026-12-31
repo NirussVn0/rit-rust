@@ -69,19 +69,26 @@ install -Dm755 -- "$out/rit" "$stage/files/bin/rit"
 install -Dm755 -- "$out/rithost" "$stage/files/bin/rithost"
 install -Dm644 -- "$repo/packaging/arch/git-mode.sh" "$stage/files/share/rit/git-mode.sh"
 
+matches_installed_file() {
+    local file=$1 dest=$prefix/$1
+    [[ ! -L "$dest" && -f "$dest" && -O "$dest" ]] || return 1
+    case "$file" in
+        bin/*) [[ -x "$dest" ]] || return 1 ;;
+    esac
+    cmp -s -- "$stage/files/$file" "$dest"
+}
+
 for file in "${files[@]}"; do
     dest=$prefix/$file
     if [[ -e "$dest" || -L "$dest" ]]; then
-        [[ ! -L "$dest" && -f "$dest" && -O "$dest" ]] &&
-            cmp -s -- "$stage/files/$file" "$dest" ||
+        matches_installed_file "$file" ||
             die "refusing to overwrite existing $file; use a fresh prefix"
     fi
 done
 
 for file in "${files[@]}"; do
     dest=$prefix/$file
-    if [[ -e "$dest" && ! -L "$dest" && -f "$dest" && -O "$dest" ]] &&
-        cmp -s -- "$stage/files/$file" "$dest"; then
+    if matches_installed_file "$file"; then
         continue
     fi
     ln -T -- "$stage/files/$file" "$dest" ||

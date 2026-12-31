@@ -57,6 +57,7 @@ jobs:
           bash -n packaging/arch/PKGBUILD
           bash -n packaging/arch/git-mode.sh
           bash tests/git_mode_shell.sh target/debug/rit
+          bash tests/install_shell.sh
 
       - name: Local preview quickstart
         env:
@@ -128,9 +129,10 @@ jobs:
           useradd -m -U builder
           install -d -o builder -g builder /home/builder/pkg
           install -m644 /recipe/PKGBUILD /recipe/git-mode.sh /home/builder/pkg/
-          runuser -u builder -- bash -ec 'cd /home/builder/pkg; makepkg --noconfirm'
+          runuser -u builder -- bash -ec 'cd /home/builder/pkg; makepkg --check --noconfirm'
           set -- /home/builder/pkg/rit-suite-*.pkg.tar.zst
-          test "$#" -eq 1 && test -f "$1"
+          test "$#" -eq 1
+          test -f "$1"
           package=$1
           pacman -Qlp "$package"
           pacman -U --noconfirm "$package"
@@ -142,7 +144,8 @@ jobs:
           test "$(rithost --version)" = 'rithost 0.20.0-alpha.20'
           runuser -u builder -- bash /git_mode_shell.sh /usr/bin/rit /usr/share/rit/git-mode.sh
           pacman -R --noconfirm rit-suite
-          test ! -e /usr/bin/rit && test ! -e /usr/bin/rithost
+          test ! -e /usr/bin/rit
+          test ! -e /usr/bin/rithost
           test ! -e /usr/share/rit/git-mode.sh
           sha256sum -c /tmp/stock-git.sha256
           install -m644 "$package" /out/
