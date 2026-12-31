@@ -7,7 +7,8 @@ pkgdesc='Experimental native Git interoperability and local hosting tools'
 arch=('x86_64')
 url='https://github.com/NirussVn0/rit-rust'
 license=('MIT')
-depends=('gcc-libs' 'glibc')
+# Arch split GCC runtime libraries; the native ELF binaries use libgcc_s.so.1.
+depends=('libgcc' 'glibc')
 makedepends=('rust' 'cmake')
 checkdepends=('git' 'openssl')
 # Build only the installable package; do not emit a separate debug artifact.
