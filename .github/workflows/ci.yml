@@ -51,6 +51,13 @@ jobs:
           cargo build --locked --bins
           cargo build --locked -p rit-ui --examples
 
+      - name: Optional Git mode and install script syntax
+        run: |
+          bash -n install.sh
+          bash -n packaging/arch/PKGBUILD
+          bash -n packaging/arch/git-mode.sh
+          bash tests/git_mode_shell.sh target/debug/rit
+
       - name: Local preview quickstart
         env:
           GIT_CONFIG_NOSYSTEM: "1"
