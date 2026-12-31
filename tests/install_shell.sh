@@ -45,5 +45,21 @@ fi
 test "$(cat "$conflict/bin/rithost")" = 'preserve this file'
 test ! -e "$conflict/bin/rit"
 test ! -e "$conflict/share/rit/git-mode.sh"
+# Stop exactly after the hard link and before its caller can continue.
+cat > "$scratch/bin/ln" <<'LINK'
+#!/usr/bin/env bash
+set -euo pipefail
+/usr/bin/ln "$@"
+kill -TERM "$PPID"
+LINK
+chmod 700 "$scratch/bin/ln"
+interrupted="$scratch/interrupted"
+if "$repo/install.sh" --prefix "$interrupted"; then
+    printf 'unexpected success after interrupt\n' >&2
+    exit 1
+fi
+test ! -e "$interrupted/bin/rit"
+test ! -e "$interrupted/bin/rithost"
+test ! -e "$interrupted/share/rit/git-mode.sh"
 test -z "$(find "$scratch" -name '.rit-install.*' -print -quit)"
-printf 'PASS: install, repeat, executable mode, foreign file, cleanup\n'
+printf 'PASS: install, repeat, executable mode, foreign file, interrupt cleanup\n'

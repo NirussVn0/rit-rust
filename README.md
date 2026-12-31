@@ -37,7 +37,9 @@ From a trusted checkout, `./install.sh` builds and installs both binaries under
 No root or shell startup changes. Use `./install.sh --prefix /absolute/path`
 for a separate install. Identical files are reusable; different existing files
 are refused. Use a fresh prefix to try an upgrade without replacing your earlier
-install.
+install. A handled failure removes only files published by that attempt;
+power loss or SIGKILL can leave staged files or a partial install. Inspect
+the prefix before retrying.
 
 ```sh
 cargo build --locked --bin rit

@@ -38,12 +38,11 @@ done
 # Keep caller-owned CARGO_HOME and caches; no implicit package manager or sudo.
 stage=$(mktemp -d "$prefix/.rit-install.XXXXXXXX")
 files=(bin/rit bin/rithost share/rit/git-mode.sh)
-published=()
 cleanup() {
     local result=$? file dest src
     trap - EXIT
     if (( result != 0 )); then
-        for file in "${published[@]}"; do
+        for file in "${files[@]}"; do
             dest=$prefix/$file
             src=$stage/files/$file
             if [[ ! -L "$dest" && "$dest" -ef "$src" ]]; then
@@ -93,7 +92,6 @@ for file in "${files[@]}"; do
     fi
     ln -T -- "$stage/files/$file" "$dest" ||
         die "could not publish $file without replacing another file"
-    published+=("$file")
 done
 printf 'Installed rit and rithost under %s\n' "$prefix/bin"
 printf 'Optional Bash/Zsh helper: %s\n' "$prefix/share/rit/git-mode.sh"
