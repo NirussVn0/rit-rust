@@ -11,8 +11,11 @@ license=('MIT')
 depends=('libgcc' 'glibc')
 makedepends=('rust' 'cmake')
 checkdepends=('git' 'openssl')
-# Build only the installable package; do not emit a separate debug artifact.
-options=('!debug')
+# Build only the installable package, without a separate debug artifact.
+# Bundled AWS-LC and SQLite use GCC C objects. Rust's LLVM lld cannot
+# consume GCC's slim LTO objects; disable makepkg's C/C++ LTO injection
+# for this package only. Keep the normal release and hardening flags.
+options=('!debug' '!lto')
 source=("${pkgname}-${_commit}.tar.gz::https://codeload.github.com/NirussVn0/rit-rust/tar.gz/${_commit}"
         'git-mode.sh')
 sha256sums=('a607312304ed7ba8c03f662ba15add92690bfd04036b6566afb526090ba65428'
