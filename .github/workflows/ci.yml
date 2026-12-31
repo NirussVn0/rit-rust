@@ -102,3 +102,59 @@ jobs:
           python3 tests/file_mode_cli.py target/debug/rit
           python3 tests/receive_proposal_oracle.py
           python3 tests/receive_recovery_oracle.py
+
+  arch-package:
+    name: Arch x64 / pacman package
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - name: Build unprivileged, install and remove in a disposable Arch container
+        shell: bash
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/rit-arch"
+          mkdir -p "$out"
+          docker run --rm -i --platform linux/amd64 \
+            --mount "type=bind,source=$PWD/packaging/arch,target=/recipe,readonly" \
+            --mount "type=bind,source=$PWD/tests/git_mode_shell.sh,target=/git_mode_shell.sh,readonly" \
+            --mount "type=bind,source=$out,target=/out" \
+            docker.io/library/archlinux:base-devel@sha256:b24d40a3edadc14246e3a45f250e92e4f3b64a2ba56d0ba9af91e22e3f5f9dd8 \
+            bash -euo pipefail -s <<'ARCH'
+          pacman -Syu --noconfirm --needed rust cmake git openssl zsh
+          sha256sum /usr/bin/git > /tmp/stock-git.sha256
+          useradd -m -U builder
+          install -d -o builder -g builder /home/builder/pkg
+          install -m644 /recipe/PKGBUILD /recipe/git-mode.sh /home/builder/pkg/
+          runuser -u builder -- bash -ec 'cd /home/builder/pkg; makepkg --noconfirm'
+          set -- /home/builder/pkg/rit-suite-*.pkg.tar.zst
+          test "$#" -eq 1 && test -f "$1"
+          package=$1
+          pacman -Qlp "$package"
+          pacman -U --noconfirm "$package"
+          pacman -Qlq rit-suite | grep -Fx /usr/bin/rit
+          pacman -Qlq rit-suite | grep -Fx /usr/bin/rithost
+          pacman -Qlq rit-suite | grep -Fx /usr/share/rit/git-mode.sh
+          if pacman -Qlq rit-suite | grep -Fx /usr/bin/git; then exit 1; fi
+          test "$(rit --version)" = 'rit 0.20.0-alpha.20'
+          test "$(rithost --version)" = 'rithost 0.20.0-alpha.20'
+          runuser -u builder -- bash /git_mode_shell.sh /usr/bin/rit /usr/share/rit/git-mode.sh
+          pacman -R --noconfirm rit-suite
+          test ! -e /usr/bin/rit && test ! -e /usr/bin/rithost
+          test ! -e /usr/share/rit/git-mode.sh
+          sha256sum -c /tmp/stock-git.sha256
+          install -m644 "$package" /out/
+          cd /out
+          sha256sum ./*.pkg.tar.zst > SHA256SUMS
+          ARCH
+      - name: Upload verified pacman package and checksum
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: rit-suite-arch-x86_64
+          path: |
+            ${{ runner.temp }}/rit-arch/*.pkg.tar.zst
+            ${{ runner.temp }}/rit-arch/SHA256SUMS
+          if-no-files-found: error
+          retention-days: 14

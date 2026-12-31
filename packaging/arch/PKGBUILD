@@ -1,4 +1,4 @@
-# Maintainer: Add your AUR maintainer contact before submitting.
+# Source package for local makepkg; not published to AUR.
 pkgname=rit-suite
 pkgver=0.20.0alpha.20
 pkgrel=1
@@ -9,7 +9,7 @@ url='https://github.com/NirussVn0/rit-rust'
 license=('MIT')
 depends=('gcc-libs' 'glibc')
 makedepends=('rust' 'cmake')
-checkdepends=('git')
+checkdepends=('git' 'openssl')
 source=("${pkgname}-${_commit}.tar.gz::https://codeload.github.com/NirussVn0/rit-rust/tar.gz/${_commit}"
         'git-mode.sh')
 sha256sums=('a607312304ed7ba8c03f662ba15add92690bfd04036b6566afb526090ba65428'
