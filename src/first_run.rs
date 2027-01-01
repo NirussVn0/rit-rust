@@ -37,6 +37,7 @@ mod linux {
         env,
         fs::{self, File, Metadata, OpenOptions},
         io::{Read, Write},
+        os::fd::AsRawFd,
         os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt},
         path::{Path, PathBuf},
         process::Command,
@@ -102,6 +103,7 @@ mod linux {
         mode: u32,
         mtime: i64,
         mtime_nsec: i64,
+        has_xattrs: bool,
     }
 
     fn check_file(m: &Metadata, private: bool) -> Result<()> {
@@ -128,6 +130,16 @@ mod linux {
         };
         let m = f.metadata()?;
         check_file(&m, private)?;
+        // SAFETY: valid borrowed descriptor; null buffer with zero length
+        // requests only the size of the attribute-name list.
+        let attrs = unsafe { libc::flistxattr(f.as_raw_fd(), std::ptr::null_mut(), 0) };
+        if attrs < 0 {
+            let error = io::Error::last_os_error();
+            ensure!(
+                error.raw_os_error() == Some(libc::ENOTSUP),
+                "cannot inspect file metadata"
+            );
+        }
         let mut bytes = Vec::new();
         f.take(LIMIT + 1).read_to_end(&mut bytes)?;
         ensure!(bytes.len() as u64 <= LIMIT, "setup file exceeds size limit");
@@ -138,6 +150,7 @@ mod linux {
             mode: m.mode(),
             mtime: m.mtime(),
             mtime_nsec: m.mtime_nsec(),
+            has_xattrs: attrs > 0,
         }))
     }
 
@@ -171,6 +184,10 @@ mod linux {
         let parent = path.parent().context("missing parent")?;
         let mut temp = NamedTempFile::new_in(parent)?;
         if let Some(old) = before {
+            ensure!(
+                !old.has_xattrs,
+                "refusing to replace a file with extended attributes or ACLs; use manual setup"
+            );
             temp.as_file()
                 .set_permissions(fs::Permissions::from_mode(old.mode & 0o777))?;
         }
@@ -305,7 +322,6 @@ mod linux {
     }
 
     fn lock_settings(p: &ContextPaths) -> Result<File> {
-        use std::os::fd::AsRawFd;
         safe_dir(&p.home.join(".config"), true)?;
         safe_dir(&p.settings, true)?;
         let lock = OpenOptions::new()

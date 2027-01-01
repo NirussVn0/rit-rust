@@ -71,7 +71,7 @@ it. To remove the inert block completely, delete only the lines between the
 `RIT managed Git mode v1` opening and closing markers, including the markers,
 from the startup file you originally selected. The setting lives in
 `~/.config/rit/git-mode-v1`; the setup checks for unsafe permissions,
-symlinks and independent file changes, refusing uncertain edits. Don't edit
+symlinks, extended attributes/ACLs and independent file changes, refusing uncertain edits. Don't edit
 the settings/startup files concurrently with setup. Custom shell startup
 logic may bypass the hook; Bash login shells need to load `.bashrc` as usual.
 

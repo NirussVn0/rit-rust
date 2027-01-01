@@ -159,4 +159,19 @@ with tempfile.TemporaryDirectory(prefix="rit-setup-") as temporary:
     interact([], b"yes\n", env, expected=1)
     assert rc.read_text() == "if true; then\n"
     assert not (home / ".config/rit/git-mode-v1").exists()
-    print("PASS: default No, q/EOF, noninteractive, symlink, marker and bad syntax fail-closed")
+    home, env = fresh("xattr")
+    rc = home / ".bashrc"
+    rc.write_text("# user settings\n")
+    try:
+        os.setxattr(rc, "user.rit_setup_test", b"preserve")
+    except OSError as error:
+        import errno
+        if error.errno not in (errno.ENOTSUP, errno.EOPNOTSUPP):
+            raise
+        print("SKIP: filesystem has no extended attributes")
+    else:
+        interact([], b"yes\n", env, expected=1)
+        assert rc.read_text() == "# user settings\n"
+        assert os.getxattr(rc, "user.rit_setup_test") == b"preserve"
+        assert not (home / ".config/rit/git-mode-v1").exists()
+    print("PASS: default No, q/EOF, noninteractive, symlink, marker, syntax and metadata fail-closed")
