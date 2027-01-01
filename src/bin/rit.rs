@@ -1,4 +1,6 @@
 use anyhow::{Context, Result};
+#[path = "../first_run.rs"]
+mod first_run;
 use clap::{Parser, Subcommand};
 use rit_core::{DiffChangeId, DiffLineKind, DiffSnapshot, HunkSet, Repository};
 use rit_host::transport::{clone_local, fetch_local, push_local};
@@ -27,6 +29,12 @@ struct Args {
 }
 #[derive(Subcommand)]
 enum Command {
+    /// Configure the optional Git command mode (interactive first-run setup).
+    Setup {
+        /// Show the saved setting without changing anything.
+        #[arg(long)]
+        status: bool,
+    },
     Init {
         #[arg(long)]
         bare: bool,
@@ -526,9 +534,13 @@ fn historical_view(repo: &Repository, selector: &str) -> Result<View> {
     })
 }
 fn main() -> Result<()> {
+    if first_run::maybe_first_launch()? {
+        return Ok(());
+    }
     let args = Args::parse();
     let dir = args.directory;
     match args.command {
+        Command::Setup { status } => first_run::run(status)?,
         Command::Init {
             bare,
             initial_branch,

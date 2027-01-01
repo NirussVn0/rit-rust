@@ -48,7 +48,41 @@ cargo install --locked --path . --bin rit
 cargo install --locked --path . --bin rithost
 ```
 
-## Optional: type `git` to use RIT
+## First-run setup: optional Git command mode
+
+After installing with `install.sh` or the Arch package, run `rit` without
+arguments in a terminal. The first launch opens a setup question:
+
+```text
+Replace Git command with the RIT core in new interactive shells? [y/N/q]
+```
+
+- **No** (default): saves the decision and leaves shell startup files untouched.
+- **Yes**: previews and appends a labeled, conditional block to your existing
+  Bash `~/.bashrc` or Zsh `~/.zshrc` (selected using your login `SHELL`).
+  Open a new interactive shell to use RIT as `git`; the block respects
+  existing Git aliases/functions and won't replace them.
+- **q** or EOF: exits without saving, so you can choose next time.
+
+`rit setup --status` shows your saved choice; `rit setup` changes it later.
+Selecting No after enabling makes the exact RIT-managed block inert. Use
+`rit_git_disable` to restore Git in any currently enabled shell, or reopen
+it. To remove the inert block completely, delete only the lines between the
+`RIT managed Git mode v1` opening and closing markers, including the markers,
+from the startup file you originally selected. The setting lives in
+`~/.config/rit/git-mode-v1`; the setup checks for unsafe permissions,
+symlinks and independent file changes, refusing uncertain edits. Don't edit
+the settings/startup files concurrently with setup. Custom shell startup
+logic may bypass the hook; Bash login shells need to load `.bashrc` as usual.
+
+Only the first **interactive no-argument** invocation opens onboarding;
+noninteractive scripts, piped input and normal commands never prompt.
+No Git executable is renamed or removed. The existing `rit` command works
+regardless of your decision, and `command git` bypasses RIT mode. On a direct
+Cargo install without the packaged helper, use the manual approach below or
+install via `install.sh`.
+
+### Manual shell control
 
 In Bash or Zsh, select the helper path for how you installed RIT:
 

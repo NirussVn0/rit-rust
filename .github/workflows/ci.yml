@@ -57,6 +57,7 @@ jobs:
           bash -n packaging/arch/PKGBUILD
           bash -n packaging/arch/git-mode.sh
           bash tests/git_mode_shell.sh target/debug/rit
+          python3 tests/git_setup_pty.py target/debug/rit packaging/arch/git-mode.sh
           bash tests/install_shell.sh
 
       - name: Local preview quickstart

@@ -24,5 +24,9 @@ rit-control = { path = "crates/rit-control" }
 serde_json = "1"
 anyhow = "1"
 clap = { version = "4", features = ["derive"] }
+[target.'cfg(target_os = "linux")'.dependencies]
+libc = "0.2"
+tempfile = "3"
+
 [dev-dependencies]
 tempfile = "3"
