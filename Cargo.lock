@@ -1196,6 +1196,7 @@ version = "0.20.0-alpha.20"
 dependencies = [
  "anyhow",
  "clap",
+ "libc",
  "rit-control",
  "rit-core",
  "rit-host",

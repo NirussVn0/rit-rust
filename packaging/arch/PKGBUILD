@@ -1,0 +1,66 @@
+# Source package for local makepkg; not published to AUR.
+pkgname=rit-suite
+pkgver=0.20.0alpha.20
+pkgrel=2
+_commit=ca9dee8110b6d3fca3c4255a5bcbe70c262faf8f
+pkgdesc='Experimental native Git interoperability and local hosting tools'
+arch=('x86_64')
+url='https://github.com/NirussVn0/rit-rust'
+license=('MIT')
+# Arch split GCC runtime libraries; the native ELF binaries use libgcc_s.so.1.
+depends=('libgcc' 'glibc')
+makedepends=('rust' 'cmake')
+checkdepends=('git' 'openssl')
+# Build only the installable package, without a separate debug artifact.
+# Bundled AWS-LC and SQLite use GCC C objects. Rust's LLVM lld cannot
+# consume GCC's slim LTO objects; disable makepkg's C/C++ LTO injection
+# for this package only. Keep the normal release and hardening flags.
+options=('!debug' '!lto')
+source=("${pkgname}-${_commit}.tar.gz::https://codeload.github.com/NirussVn0/rit-rust/tar.gz/${_commit}"
+        'git-mode.sh')
+sha256sums=('1788059f4389fadaddd29f4a51f70f3823b40c9de2b2964c2a770c35f57ff225'
+            '04f38ad7342aa1696e2ab27e6590e3053cf4991596712fd0f15473bf003f7703')
+
+prepare() {
+    cd "$srcdir/rit-rust-$_commit"
+    export CARGO_HOME="$srcdir/cargo-home"
+    cargo fetch --locked --target x86_64-unknown-linux-gnu
+}
+
+build() {
+    cd "$srcdir/rit-rust-$_commit"
+    export CARGO_HOME="$srcdir/cargo-home"
+    export CARGO_TARGET_DIR="$srcdir/target"
+    cargo build --frozen --release --bins --target x86_64-unknown-linux-gnu
+}
+
+check() {
+    cd "$srcdir/rit-rust-$_commit"
+    export CARGO_HOME="$srcdir/cargo-home"
+    export CARGO_TARGET_DIR="$srcdir/target"
+    export GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null
+    cargo test --frozen --workspace --all-targets --target x86_64-unknown-linux-gnu
+    local artifacts="$CARGO_TARGET_DIR/x86_64-unknown-linux-gnu/release"
+    "$artifacts/rit" --version
+    "$artifacts/rithost" --version
+    local mode_output
+    mode_output=$(PATH="$artifacts:$PATH" bash -O expand_aliases -c '
+        set -e
+        . "$1"
+        rit_git_enable
+        git --version
+        command git --version
+        rit_git_disable
+        git --version
+    ' bash "$srcdir/git-mode.sh") || return
+    [[ "$mode_output" == "rit 0.20.0-alpha.20"$'\n'"$(command git --version)"$'\n'"$(command git --version)" ]]
+}
+
+package() {
+    local artifacts="$srcdir/target/x86_64-unknown-linux-gnu/release"
+    local source_dir="$srcdir/rit-rust-$_commit"
+    install -Dm755 "$artifacts/rit" "$pkgdir/usr/bin/rit"
+    install -Dm755 "$artifacts/rithost" "$pkgdir/usr/bin/rithost"
+    install -Dm644 "$srcdir/git-mode.sh" "$pkgdir/usr/share/rit/git-mode.sh"
+    install -Dm644 "$source_dir/LICENSE" "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+}

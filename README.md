@@ -32,12 +32,101 @@ In the 10,000-row synthetic release benchmark, warmed mark-and-draw CPU p95 fell
 
 Linux x86_64 development. CI uses Rust 1.101.0, the committed Cargo.lock and a C toolchain for native dependencies. Git, Python 3 and OpenSSL are needed for the test fixtures, not to operate the native TUI.
 
+From a trusted checkout, `./install.sh` builds and installs both binaries under
+`~/.local/bin` and the optional shell helper under `~/.local/share/rit`.
+No root or shell startup changes. Use `./install.sh --prefix /absolute/path`
+for a separate install. Identical files are reusable; different existing files
+are refused. Use a fresh prefix to try an upgrade without replacing your earlier
+install. A handled failure removes only files published by that attempt;
+power loss or SIGKILL can leave staged files or a partial install. Inspect
+the prefix before retrying.
+
 ```sh
 cargo build --locked --bin rit
 cargo build --locked --bin rithost
 cargo install --locked --path . --bin rit
 cargo install --locked --path . --bin rithost
 ```
+
+## First-run setup: optional Git command mode
+
+After installing with `install.sh` or the Arch package, run `rit` without
+arguments in a terminal. The first launch opens a setup question:
+
+```text
+Replace Git command with the RIT core in new interactive shells? [y/N/q]
+```
+
+- **No** (default): saves the decision and leaves shell startup files untouched.
+- **Yes**: previews and appends a labeled, conditional block to your existing
+  Bash `~/.bashrc` or Zsh `~/.zshrc` (selected using your login `SHELL`).
+  Open a new interactive shell to use RIT as `git`; the block respects
+  existing Git aliases/functions and won't replace them.
+- **q** or EOF: exits without saving, so you can choose next time.
+
+`rit setup --status` shows your saved choice; `rit setup` changes it later.
+Selecting No after enabling makes the exact RIT-managed block inert. Use
+`rit_git_disable` to restore Git in any currently enabled shell, or reopen
+it. To remove the inert block completely, delete only the lines between the
+`RIT managed Git mode v1` opening and closing markers, including the markers,
+from the startup file you originally selected. The setting lives in
+`~/.config/rit/git-mode-v1`; the setup checks for unsafe permissions,
+symlinks, extended attributes/ACLs and independent file changes, refusing uncertain edits. Don't edit
+the settings/startup files concurrently with setup. Custom shell startup
+logic may bypass the hook; Bash login shells need to load `.bashrc` as usual.
+
+Only the first **interactive no-argument** invocation opens onboarding;
+noninteractive scripts, piped input and normal commands never prompt.
+No Git executable is renamed or removed. The existing `rit` command works
+regardless of your decision, and `command git` bypasses RIT mode. On a direct
+Cargo install without the packaged helper, use the manual approach below or
+install via `install.sh`.
+
+### Manual shell control
+
+In Bash or Zsh, select the helper path for how you installed RIT:
+
+```sh
+# User-local install.sh (add ~/.local/bin to PATH if needed):
+. "$HOME/.local/share/rit/git-mode.sh"
+# Arch/CachyOS package instead: . /usr/share/rit/git-mode.sh
+rit_git_enable
+rit_git_status
+git --version          # RIT in this shell
+rit --version          # RIT remains available by name
+command git --version  # installed stock Git
+rit_git_disable        # restore the original lookup
+```
+
+Sourcing the file does not enable the mode. To opt in every time, add the
+chosen source line and `rit_git_enable` to your **interactive** Bash or Zsh
+startup file. Remove those lines to opt out on future shells. The shell
+function never replaces a Git file, is not exported to child scripts and
+refuses to overwrite your existing Git alias or function. Fish and PowerShell
+are not supported by this helper.
+
+RIT is not a drop-in implementation of every Git command or flag. There is no
+automatic retry with stock Git if RIT refuses a command. Test in a disposable
+repository; for GitHub remotes and any unsupported command, explicitly use
+`command git`, for example `command git clone URL DEST`.
+
+### Arch Linux / CachyOS (x86_64)
+
+Use the pinned [local PKGBUILD](packaging/arch/PKGBUILD), not an official
+repository or AUR package. On a current Arch/CachyOS system with `base-devel`,
+inspect the recipe, then build as a regular user and install with pacman:
+
+```sh
+cd packaging/arch
+makepkg -si
+pacman -Ql rit-suite
+```
+
+The recipe installs `/usr/bin/rit`, `/usr/bin/rithost`, and the optional
+helper. It neither provides nor conflicts with the Git package and does not
+own `/usr/bin/git`. To remove it, disable the mode, remove any manual startup
+lines, then run `sudo pacman -R rit-suite`. No Git or repository files are
+removed.
 
 ## Local demo (disposable directory)
 
