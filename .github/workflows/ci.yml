@@ -122,10 +122,11 @@ jobs:
           docker run --rm -i --platform linux/amd64 \
             --mount "type=bind,source=$PWD/packaging/arch,target=/recipe,readonly" \
             --mount "type=bind,source=$PWD/tests/git_mode_shell.sh,target=/git_mode_shell.sh,readonly" \
+            --mount "type=bind,source=$PWD/tests/git_setup_pty.py,target=/git_setup_pty.py,readonly" \
             --mount "type=bind,source=$out,target=/out" \
             docker.io/library/archlinux:base-devel@sha256:b24d40a3edadc14246e3a45f250e92e4f3b64a2ba56d0ba9af91e22e3f5f9dd8 \
             bash -euo pipefail -s <<'ARCH'
-          pacman -Syu --noconfirm --needed rust cmake git openssl zsh libgcc glibc
+          pacman -Syu --noconfirm --needed rust cmake git openssl zsh libgcc glibc python
           pacman -T libgcc glibc
           sha256sum /usr/bin/git > /tmp/stock-git.sha256
           useradd -m -U builder
@@ -147,6 +148,7 @@ jobs:
           test "$(rit --version)" = 'rit 0.20.0-alpha.20'
           test "$(rithost --version)" = 'rithost 0.20.0-alpha.20'
           runuser -u builder -- bash /git_mode_shell.sh /usr/bin/rit /usr/share/rit/git-mode.sh
+          runuser -u builder -- python /git_setup_pty.py /usr/bin/rit /usr/share/rit/git-mode.sh
           pacman -R --noconfirm rit-suite
           test ! -e /usr/bin/rit
           test ! -e /usr/bin/rithost

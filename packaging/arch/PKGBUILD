@@ -1,8 +1,8 @@
 # Source package for local makepkg; not published to AUR.
 pkgname=rit-suite
 pkgver=0.20.0alpha.20
-pkgrel=1
-_commit=7b4d13ee7b4db1993433d99b31d1a6f9a93acf5a
+pkgrel=2
+_commit=ca9dee8110b6d3fca3c4255a5bcbe70c262faf8f
 pkgdesc='Experimental native Git interoperability and local hosting tools'
 arch=('x86_64')
 url='https://github.com/NirussVn0/rit-rust'
@@ -18,7 +18,7 @@ checkdepends=('git' 'openssl')
 options=('!debug' '!lto')
 source=("${pkgname}-${_commit}.tar.gz::https://codeload.github.com/NirussVn0/rit-rust/tar.gz/${_commit}"
         'git-mode.sh')
-sha256sums=('a607312304ed7ba8c03f662ba15add92690bfd04036b6566afb526090ba65428'
+sha256sums=('1788059f4389fadaddd29f4a51f70f3823b40c9de2b2964c2a770c35f57ff225'
             '04f38ad7342aa1696e2ab27e6590e3053cf4991596712fd0f15473bf003f7703')
 
 prepare() {
